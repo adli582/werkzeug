@@ -3,6 +3,7 @@ from __future__ import annotations
 import collections.abc as cabc
 import getpass
 import hashlib
+import hmac
 import json
 import os
 import pkgutil
@@ -451,7 +452,7 @@ class DebuggedApplication:
         except ValueError:
             return False
 
-        if pin_hash != hash_pin(self.pin):
+        if not hmac.compare_digest(pin_hash.encode(), hash_pin(self.pin).encode()):
             return None
         return (time.time() - PIN_TIME) < ts
 
@@ -497,7 +498,10 @@ class DebuggedApplication:
         else:
             entered_pin = request.args["pin"]
 
-            if entered_pin.strip().replace("-", "") == pin.replace("-", ""):
+            if hmac.compare_digest(
+                entered_pin.strip().replace("-", "").encode(),
+                pin.replace("-", "").encode(),
+            ):
                 self._failed_pin_auth.value = 0
                 auth = True
             else:
@@ -544,18 +548,21 @@ class DebuggedApplication:
             cmd = request.args.get("cmd")
             arg = request.args.get("f")
             secret = request.args.get("s")
+            secret_match = secret is not None and hmac.compare_digest(
+                secret.encode(), self.secret.encode()
+            )
             frame = self.frames.get(request.args.get("frm", type=int))  # type: ignore[arg-type]
             if cmd == "resource" and arg:
                 response = self.get_resource(request, arg)
-            elif cmd == "pinauth" and secret == self.secret:
+            elif cmd == "pinauth" and secret_match:
                 response = self.pin_auth(request)
-            elif cmd == "printpin" and secret == self.secret:
+            elif cmd == "printpin" and secret_match:
                 response = self.log_pin_request(request)
             elif (
                 self.evalex
                 and cmd is not None
                 and frame is not None
-                and self.secret == secret
+                and secret_match
                 and self.check_pin_trust(environ)
             ):
                 response = self.execute_command(request, cmd, frame)

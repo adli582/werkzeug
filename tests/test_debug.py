@@ -17,6 +17,7 @@ from werkzeug.debug.repr import dump
 from werkzeug.debug.repr import helper
 from werkzeug.test import Client
 from werkzeug.wrappers import Request
+from werkzeug.wrappers import Response
 
 
 class TestDebugRepr:
@@ -317,3 +318,39 @@ def test_debugged_application_pin_security_false():
     # This should not raise AttributeError
     debugged = DebuggedApplication(app, evalex=True, pin_security=False)
     assert debugged.pin is None
+
+
+@pytest.mark.parametrize(
+    ("secret", "pin", "auth"),
+    [
+        ("correct", "123456789", True),
+        ("wrong", "123456789", False),
+        (None, "123456789", False),
+        ("ééé", "123456789", False),
+        ("correct", "000000000", False),
+        ("correct", "éé", False),
+    ],
+)
+def test_debugged_application_pin_auth(secret, pin, auth):
+    @Request.application
+    def app(request):
+        return Response("OK")
+
+    debugged = DebuggedApplication(app, evalex=True)
+    _ = debugged.pin_cookie_name
+    debugged.pin = "123-456-789"
+    if secret == "correct":
+        secret = debugged.secret
+
+    url = f"http://localhost/?__debugger__=yes&cmd=pinauth&pin={pin}"
+    if secret is not None:
+        url += f"&s={secret}"
+
+    response = Client(debugged).get(url)
+    assert response.status_code == 200
+    # A wrong or missing secret falls through to the wrapped app.
+    if response.mimetype == "application/json":
+        got = response.get_json()["auth"]
+    else:
+        got = False
+    assert got is auth
